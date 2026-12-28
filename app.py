@@ -849,14 +849,127 @@ def render_portfolio_visualisation(df_all, master_df, bm_df, nav_df):
         )
 
 
+# ------------------ CATEGORY RANGE TAB ------------------ #
+def render_category_range(df_all):
+    st.markdown("## Category Range")
+
+    needed = ["fund_type", "AMC Name"]
+    missing = [c for c in needed if c not in df_all.columns]
+    if missing:
+        st.warning(f"Missing columns for this tab: {missing}")
+        return
+
+    data = df_all
+
+    # Use one month at a time so weights are not added across months
+    if "Portfolio Date" in data.columns:
+        month = pd.to_datetime(
+            data["Portfolio Date"].astype(str), errors="coerce", format="mixed"
+        ).dt.to_period("M")
+        months = sorted(month.dropna().unique(), reverse=True)
+        if months:
+            sel_month = st.selectbox(
+                "Portfolio Month", months,
+                format_func=lambda m: m.strftime("%b-%Y"), key="cr_month"
+            )
+            data = data[month == sel_month]
+
+    levels = {
+        "Macro Economic Sector": "macro_sector",
+        "Sector": "sector",
+        "Industry": "industry",
+        "Basic Industry": "basic_industry",
+    }
+    levels = {k: v for k, v in levels.items() if v in data.columns}
+    if not levels:
+        st.warning("No sector columns found.")
+        return
+
+    c1, c2, c3 = st.columns(3)
+    level_name = c1.selectbox("Classification", list(levels), key="cr_level")
+    level = levels[level_name]
+    values = sorted(v for v in data[level].unique() if v not in ("nan", "--", ""))
+    value = c2.selectbox(level_name, values, key="cr_value")
+
+    amcs = sorted(data["AMC Name"].dropna().astype(str).str.strip().unique())
+    dsp = next((i for i, a in enumerate(amcs) if a.upper().startswith("DSP")), 0)
+    amc = c3.selectbox("AMC Name", amcs, index=dsp, key="cr_amc")
+
+    fund_types = sorted(t for t in data["fund_type"].unique() if t != "nan")
+    selected_types = st.multiselect("Fund Type", fund_types, key="cr_types")
+    if not selected_types:
+        st.info("Select one or more fund types.")
+        return
+
+    data = data[data["fund_type"].isin(selected_types)].copy()
+    if data.empty or value is None:
+        st.info("No data for this selection.")
+        return
+
+    # Exposure per scheme; schemes with no holding count as 0%
+    data["exposure"] = data["weight"].where(data[level] == value, 0)
+    data["amc"] = data["AMC Name"].astype(str).str.strip()
+    schemes = data.groupby(["fund_type", "scheme", "amc"], as_index=False)["exposure"].sum()
+
+    stats = (
+        schemes.groupby("fund_type")["exposure"]
+        .agg(["min", "max", "mean", "count"])
+        .reindex(selected_types)
+        .dropna()
+    )
+    amc_rows = schemes[schemes["amc"] == amc]
+
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=stats.index, y=stats["max"] - stats["min"], base=stats["min"],
+        width=0.3, name="Range", marker_color="#d9d9d9",
+        customdata=stats[["min", "max"]],
+        hovertemplate="%{customdata[0]:.2f}% to %{customdata[1]:.2f}%"
+    ))
+    fig.add_trace(go.Scatter(
+        x=stats.index, y=stats["mean"], mode="markers", name="Average",
+        marker=dict(symbol="triangle-up", size=18, color="#44546a"),
+        hovertemplate="%{y:.2f}%"
+    ))
+    fig.add_trace(go.Scatter(
+        x=amc_rows["fund_type"], y=amc_rows["exposure"], mode="markers", name=amc,
+        marker=dict(size=28, color="#48c2b0"),
+        text=amc_rows["scheme"], hovertemplate="%{text}: %{y:.2f}%"
+    ))
+    fig.update_layout(
+        title=f"{value} Exposure by Category",
+        yaxis_title="% of Net Assets", yaxis_rangemode="tozero",
+        xaxis=dict(categoryorder="array", categoryarray=list(stats.index)),
+        legend=dict(orientation="h", y=1.08, x=0.5, xanchor="center"),
+        height=500
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+    table = stats.rename(columns={
+        "min": "Min %", "max": "Max %", "mean": "Average %", "count": "Schemes"
+    }).round(2)
+    table.index.name = "Fund Type"
+    st.dataframe(table, use_container_width=True)
+
+    detail = schemes.rename(columns={
+        "fund_type": "Fund Type", "scheme": "Scheme Name",
+        "amc": "AMC Name", "exposure": "Exposure %"
+    })
+    st.download_button(
+        "Download Scheme-wise Exposure CSV", export_csv(detail),
+        "category_range.csv", "text/csv", key="cr_download"
+    )
+
+
 # ------------------ TABS ------------------ #
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs([
     "Sector Screener",
     "Stock Screener",
     "Fund Deep Dive",
     "Fund Comparison",
     "Performance",
-    "Look-Through"
+    "Look-Through",
+    "Category Range"
 ])
 
 with tab1:
@@ -919,3 +1032,6 @@ with tab5:
 
 with tab6:
     render_portfolio_visualisation(df, master, bm, nav)
+
+with tab7:
+    render_category_range(df)
