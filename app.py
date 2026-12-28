@@ -888,14 +888,14 @@ def render_category_range(df_all):
     c1, c2, c3 = st.columns(3)
     level_name = c1.selectbox("Classification", list(levels), key="cr_level")
     level = levels[level_name]
-    values = sorted(v for v in data[level].unique() if v not in ("nan", "--", ""))
+    values = sorted(v for v in data[level].dropna().unique() if v not in ("nan", "--", ""))
     value = c2.selectbox(level_name, values, key="cr_value")
 
     amcs = sorted(data["AMC Name"].dropna().astype(str).str.strip().unique())
     dsp = next((i for i, a in enumerate(amcs) if a.upper().startswith("DSP")), 0)
     amc = c3.selectbox("AMC Name", amcs, index=dsp, key="cr_amc")
 
-    fund_types = sorted(t for t in data["fund_type"].unique() if t != "nan")
+    fund_types = sorted(t for t in data["fund_type"].dropna().unique() if t != "nan")
     selected_types = st.multiselect("Fund Type", fund_types, key="cr_types")
     if not selected_types:
         st.info("Select one or more fund types.")
